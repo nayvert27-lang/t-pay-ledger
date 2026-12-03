@@ -1,0 +1,88 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: t-pay-ledger
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/tpay}
+    username: ${DB_USER:tpay}
+    password: ${DB_PASSWORD:tpay}
+    hikari:
+      maximum-pool-size: 30
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc.time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:19092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+    consumer:
+      group-id: tpay-ledger-processors
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+app:
+  jwt:
+    # >= 32 bytes. Override with JWT_SECRET in any real deployment.
+    secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}
+    ttl-minutes: 120
+  idempotency:
+    ttl-hours: 24
+  outbox:
+    topic: transactions.completed
+    poll-interval-ms: 500
+    batch-size: 100
+  fraud:
+    max-transfers: 5        # more than this many transfers ...
+    window-seconds: 60      # ... inside this window is flagged
+    block-seconds: 60       # how long the sender is blocked afterwards
+  cashback:
+    default-rate: 0.01
+    rates:
+      SUPERMARKETS: 0.05
+      TAXI: 0.05
+  demo:
+    enabled: ${DEMO_ENABLED:true}
+
+logging:
+  level:
+    org.apache.kafka: WARN
+    org.hibernate.SQL: WARN

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>T-Pay Ledger</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FFDD2D'/%3E%3Cpath d='M9 10h14v3.5h-5.2V23h-3.6v-9.5H9z' fill='%23121212'/%3E%3C/svg%3E">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: { ink: '#121212', surface: '#1E1E1E', raised: '#272727', line: '#333333', brand: '#FFDD2D' },
+          fontFamily: { sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'] }
+        }
+      }
+    };
+  </script>
+  <style>
+    body { background: #121212; color: #F2F2F2; }
+    [x-cloak] { display: none !important; }
+    .num { font-variant-numeric: tabular-nums; }
+    input, select { color-scheme: dark; }
+    .card { background: #1E1E1E; border: 1px solid #2c2c2c; border-radius: 1rem; }
+    .field { width: 100%; background: #121212; border: 1px solid #333; border-radius: .6rem; padding: .6rem .8rem; font-size: .875rem; outline: none; }
+    .field:focus { border-color: #FFDD2D; box-shadow: 0 0 0 3px rgba(255,221,45,.15); }
+    .btn-brand { background: #FFDD2D; color: #121212; font-weight: 600; border-radius: .6rem; padding: .6rem 1rem; font-size: .875rem; transition: filter .15s, transform .05s; }
+    .btn-brand:hover { filter: brightness(1.08); }
+    .btn-brand:active { transform: translateY(1px); }
+    .btn-brand:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-ghost { border: 1px solid #3a3a3a; border-radius: .6rem; padding: .5rem .9rem; font-size: .8rem; color: #ddd; transition: border-color .15s, color .15s; }
+    .btn-ghost:hover { border-color: #FFDD2D; color: #FFDD2D; }
+    .btn-ghost:disabled { opacity: .4; cursor: not-allowed; }
+    .row-in { animation: rowin .5s ease-out; }
+    @keyframes rowin { from { background: rgba(255,221,45,.14); } to { background: transparent; } }
+  </style>
+  <script src="/app.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<body class="font-sans antialiased min-h-screen" x-data="app()" x-cloak>
+
+  <!-- Header -->
+  <header class="border-b border-line">
+    <div class="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-brand text-ink grid place-items-center font-black text-lg">T</div>
+        <div>
+          <div class="font-semibold leading-tight">T-Pay Ledger</div>
+          <div class="text-[11px] text-neutral-400 leading-tight">double-entry · outbox · kafka · anti-fraud</div>
+        </div>
+      </div>
+      <div class="flex items-center gap-3 text-sm">
+        <a href="/swagger-ui.html" target="_blank" class="hidden sm:inline text-neutral-400 hover:text-brand">API docs</a>
+        <a href="/actuator/prometheus" target="_blank" class="hidden sm:inline text-neutral-400 hover:text-brand">Metrics</a>
+        <template x-if="session">
+          <div class="flex items-center gap-3">
+            <span class="px-3 py-1 rounded-full bg-surface border border-line text-neutral-200" x-text="session.displayName"></span>
+            <button class="btn-ghost" @click="logout()">Log out</button>
+          </div>
+        </template>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-8">
+
+    <!-- ===================== LANDING ===================== -->
+    <section x-show="!session" class="max-w-3xl mx-auto">
+      <div class="text-center mb-8">
+        <h1 class="text-3xl sm:text-4xl font-bold tracking-tight">Payments you can <span class="text-brand">trust to the kopeck</span></h1>
+        <p class="mt-3 text-neutral-400">Pick a demo user for one-click access, or sign in with your own account.</p>
+      </div>
+
+      <div class="grid sm:grid-cols-3 gap-4">
+        <template x-for="u in demoUsers" :key="u.name">
+          <button class="card p-5 text-left hover:border-brand transition group disabled:opacity-60" :disabled="busy" @click="demoLogin(u.name)">
+            <div class="w-10 h-10 rounded-full bg-brand text-ink grid place-items-center font-bold mb-3" x-text="u.name[0]"></div>
+            <div class="font-semibold group-hover:text-brand" x-text="'Continue as ' + u.name"></div>
+            <div class="text-xs text-neutral-400 mt-1" x-text="u.hint"></div>
+          </button>
+        </template>
+      </div>
+
+      <div class="card mt-6 p-6">
+        <div class="flex gap-2 mb-4">
+          <button class="px-3 py-1.5 rounded-lg text-sm" :class="authMode==='login' ? 'bg-brand text-ink font-semibold' : 'text-neutral-400 hover:text-white'" @click="authMode='login'">Sign in</button>
+          <button class="px-3 py-1.5 rounded-lg text-sm" :class="authMode==='register' ? 'bg-brand text-ink font-semibold' : 'text-neutral-400 hover:text-white'" @click="authMode='register'">Create account</button>
+        </div>
+        <form class="grid gap-3" @submit.prevent="submitAuth()">
+          <input class="field" placeholder="Username" autocomplete="username" x-model="form.username" required>
+          <input x-show="authMode==='register'" class="field" placeholder="Display name (optional)" x-model="form.displayName">
+          <input class="field" type="password" placeholder="Password (min 8 characters)" autocomplete="current-password" x-model="form.password" required>
+          <p class="text-sm text-red-400" x-show="authError" x-text="authError"></p>
+          <button class="btn-brand" :disabled="busy" x-text="authMode==='login' ? 'Sign in' : 'Create account'"></button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ===================== DASHBOARD ===================== -->
+    <section x-show="session" class="grid lg:grid-cols-5 gap-6">
+
+      <!-- Left column -->
+      <div class="lg:col-span-2 space-y-6">
+
+        <!-- Account card -->
+        <div class="card p-6 relative overflow-hidden">
+          <div class="absolute -right-10 -top-10 w-40 h-40 rounded-full bg-brand/10"></div>
+          <div class="text-xs uppercase tracking-wider text-neutral-400">Available balance</div>
+          <div class="mt-1 text-4xl font-bold num" x-text="account ? money(account.balance) : '—'"></div>
+          <div class="mt-4 flex items-center gap-2 text-sm text-neutral-300">
+            <span class="num tracking-wider" x-text="account ? formatNumber(account.accountNumber) : ''"></span>
+            <button class="text-xs text-neutral-500 hover:text-brand" @click="copy(account?.accountNumber)" title="Copy account number">copy</button>
+          </div>
+          <div class="text-xs text-neutral-500 mt-0.5" x-text="account ? account.name + ' · ' + account.currency : ''"></div>
+
+          <button class="btn-brand mt-5 w-full" :disabled="busy" @click="topUp()">+ 5,000 RUB Top Up</button>
+
+          <!-- Idempotency lab -->
+          <div class="mt-5 pt-5 border-t border-line">
+            <div class="flex items-center justify-between">
+              <div class="text-xs uppercase tracking-wider text-neutral-400">Idempotency-Key</div>
+              <div class="text-[10px] text-neutral-500">exactly-once retries</div>
+            </div>
+            <div class="mt-2 px-3 py-2 rounded-lg bg-ink border border-dashed border-brand/60 font-mono text-[11px] break-all"
+                 :class="last ? 'text-brand' : 'text-neutral-500'">
+              <span x-text="last ? last.key : 'Make a payment to generate a key'"></span>
+            </div>
+            <div class="text-[11px] text-neutral-500 mt-1" x-show="last" x-text="last ? 'last: POST ' + last.path : ''"></div>
+            <button class="btn-ghost mt-3 w-full" :disabled="!last || busy" @click="retryLast()">↻ Simulate Duplicate Retry</button>
+            <div x-show="retryInfo" class="mt-3 text-xs rounded-lg p-3 border"
+                 :class="retryInfo && retryInfo.good ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : 'border-red-500/40 bg-red-500/10 text-red-200'">
+              <div class="font-semibold" x-text="retryInfo?.title"></div>
+              <div class="mt-1 text-neutral-300" x-text="retryInfo?.detail"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Transfer -->
+        <div class="card p-6">
+          <h2 class="font-semibold mb-4">Send a transfer</h2>
+          <form class="grid gap-3" @submit.prevent="sendTransfer()">
+            <select class="field" x-model="transfer.to">
+              <option value="">Choose a recipient…</option>
+              <template x-for="r in recipients" :key="r.accountNumber">
+                <option :value="r.accountNumber" x-text="r.name + ' · ' + formatNumber(r.accountNumber)"></option>
+              </template>
+            </select>
+            <input class="field" placeholder="…or paste an account number" x-model="transfer.manual">
+            <div class="grid grid-cols-2 gap-3">
+              <input class="field num" type="number" min="0.01" step="0.01" placeholder="Amount, RUB" x-model="transfer.amount" required>
+              <input class="field" maxlength="140" placeholder="Note (optional)" x-model="transfer.description">
+            </div>
+            <button class="btn-brand" :disabled="busy">Send transfer</button>
+            <button type="button" class="btn-ghost" :disabled="busy || !(transfer.to || transfer.manual)" @click="fraudBurst()"
+                    title="Sends 7 × 1 RUB quickly to trip the velocity rule (more than 5 transfers in 60 s)">⚡ Fraud demo: burst of 7 transfers</button>
+          </form>
+        </div>
+
+        <!-- Payment -->
+        <div class="card p-6">
+          <h2 class="font-semibold mb-1">Pay a merchant</h2>
+          <p class="text-xs text-neutral-400 mb-4">5% cashback on Supermarkets &amp; Taxi, 1% elsewhere. Credited asynchronously via Kafka.</p>
+          <form class="grid gap-3" @submit.prevent="sendPayment()">
+            <div class="grid grid-cols-3 gap-2">
+              <template x-for="c in categories" :key="c.id">
+                <button type="button" class="rounded-lg border px-2 py-2 text-sm transition"
+                        :class="payment.category===c.id ? 'border-brand bg-brand/10 text-brand' : 'border-line text-neutral-300 hover:border-neutral-500'"
+                        @click="payment.category=c.id">
+                  <div x-text="c.label"></div>
+                  <div class="text-[10px] opacity-70" x-text="c.cashback + ' cashback'"></div>
+                </button>
+              </template>
+            </div>
+            <input class="field num" type="number" min="0.01" step="0.01" placeholder="Amount, RUB" x-model="payment.amount" required>
+            <button class="btn-brand" :disabled="busy">Pay</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Right column: ledger feed -->
+      <div class="lg:col-span-3">
+        <div class="card overflow-hidden">
+          <div class="px-6 py-4 border-b border-line flex items-center justify-between">
+            <div>
+              <h2 class="font-semibold">Double-entry ledger &amp; cashback feed</h2>
+              <p class="text-xs text-neutral-400">Live · refreshes every 2 s</p>
+            </div>
+            <span class="flex items-center gap-2 text-xs text-neutral-400">
+              <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span x-text="feed.total + ' entries'"></span>
+            </span>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead class="text-[11px] uppercase tracking-wider text-neutral-500 text-left">
+                <tr>
+                  <th class="px-4 py-3 font-medium">Type</th>
+                  <th class="px-2 py-3 font-medium">Leg</th>
+                  <th class="px-2 py-3 font-medium">Details</th>
+                  <th class="px-2 py-3 font-medium text-right">Amount</th>
+                  <th class="px-4 py-3 font-medium text-right">Balance</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="row in feed.items" :key="row.transactionId + ':' + row.direction">
+                  <tr class="border-t border-line/70 row-in align-top"
+                      :class="row.type==='FRAUD_ALERT' ? 'bg-red-500/5' : ''">
+                    <td class="px-4 py-3 whitespace-nowrap">
+                      <span class="px-2 py-0.5 rounded-md text-[11px] font-semibold" :class="typeClass(row.type)" x-text="row.type"></span>
+                      <div class="mt-1" x-show="row.status !== 'COMPLETED'">
+                        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                              :class="row.status==='FLAGGED' ? 'bg-orange-500/20 text-orange-300' : 'bg-red-500/20 text-red-300'" x-text="row.status"></span>
+                      </div>
+                    </td>
+                    <td class="px-2 py-3">
+                      <span x-show="row.direction" class="px-2 py-0.5 rounded-md text-[11px] font-semibold border"
+                            :class="row.direction==='DEBIT' ? 'border-rose-400/40 text-rose-300' : 'border-emerald-400/40 text-emerald-300'"
+                            x-text="row.direction"></span>
+                    </td>
+                    <td class="px-2 py-3 max-w-[240px]">
+                      <div class="text-neutral-200 truncate" x-text="row.type==='FRAUD_ALERT' ? 'Anti-fraud velocity rule' : (row.counterparty || '—')"></div>
+                      <div class="text-xs text-neutral-500 truncate" x-text="row.description || row.category || ''" :title="row.description"></div>
+                      <div class="text-[11px] text-neutral-600" x-text="when(row.createdAt)"></div>
+                    </td>
+                    <td class="px-2 py-3 text-right num font-semibold whitespace-nowrap"
+                        :class="row.type==='FRAUD_ALERT' ? 'text-red-300' : (row.direction==='CREDIT' ? 'text-emerald-300' : 'text-neutral-100')"
+                        x-text="row.type==='FRAUD_ALERT' ? '⚠ ' + money(row.amount) : (row.direction==='CREDIT' ? '+' : '−') + money(row.amount)"></td>
+                    <td class="px-4 py-3 text-right num text-neutral-400 whitespace-nowrap" x-text="row.balanceAfter != null ? money(row.balanceAfter) : ''"></td>
+                  </tr>
+                </template>
+                <tr x-show="feed.items.length === 0">
+                  <td colspan="5" class="px-6 py-12 text-center text-neutral-500">No ledger entries yet. Try a top-up.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="px-6 py-3 border-t border-line flex items-center justify-between text-xs text-neutral-400">
+            <button class="btn-ghost" :disabled="feed.page===0" @click="goPage(feed.page-1)">← Newer</button>
+            <span x-text="'Page ' + (feed.page+1) + ' of ' + Math.max(1, Math.ceil(feed.total / feed.size))"></span>
+            <button class="btn-ghost" :disabled="(feed.page+1)*feed.size >= feed.total" @click="goPage(feed.page+1)">Older →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Toasts -->
+  <div class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 space-y-2 z-50">
+    <template x-for="t in toasts" :key="t.id">
+      <div class="rounded-xl px-4 py-3 text-sm shadow-xl border"
+           :class="t.kind==='error' ? 'bg-red-950 border-red-500/50 text-red-100' : (t.kind==='warn' ? 'bg-amber-950 border-amber-500/50 text-amber-100' : 'bg-surface border-brand/50 text-white')"
+           x-text="t.text"></div>
+    </template>
+  </div>
+</body>
+</html>
